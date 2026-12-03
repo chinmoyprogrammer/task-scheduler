@@ -126,6 +126,15 @@ async def employee_transfer_apply():
         },
     )
 
+# --------------- CPL Expiry (00:00: days whose validity_date was yesterday leave the leave balance) ---------------
+async def cpl_expiry():
+    await publish_message(
+        "cplExpiry_trigger_queue",
+        {
+            "date": datetime.now().strftime("%Y-11-30"),
+        },
+    )
+
 # --------------- Absent Bridge Merge ---------------
 async def absent_bridge_merge():
     # Runs daily. Process the month of yesterday (last fully processed day);
@@ -352,6 +361,15 @@ async def lifespan(app: FastAPI):
         **parse_cron_config('CRON_EMPLOYEE_TRANSFER_APPLY', 'hour=0,minute=0,second=0'),
         misfire_grace_time=30,
         id='employeeTransferApply_job',
+        max_instances=1
+    )
+
+    scheduler.add_job(
+        cpl_expiry,
+        'cron',
+        **parse_cron_config('CRON_CPL_EXPIRY', 'hour=0,minute=0,second=0'),
+        misfire_grace_time=30,
+        id='cplExpiry_job',
         max_instances=1
     )
 
