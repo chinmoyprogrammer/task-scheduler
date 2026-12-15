@@ -131,7 +131,7 @@ async def cpl_expiry():
     await publish_message(
         "cplExpiry_trigger_queue",
         {
-            "date": datetime.now().strftime("%Y-11-30"),
+            "date": datetime.now().strftime("%Y-%m-%d"),
         },
     )
 
