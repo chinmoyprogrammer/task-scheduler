@@ -126,6 +126,23 @@ async def employee_transfer_apply():
         },
     )
 
+# --------------- Increments whose effective month has come (hr-admin writes the salary; safe to repeat) ---------------
+def _post_increment_apply() -> dict:
+    req = urllib.request.Request(INCREMENT_APPLY_URL, data=b'{}', method='POST',
+                                 headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Caller': 'task-scheduler'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+async def increment_apply():
+    try:
+        data = (await asyncio.to_thread(_post_increment_apply)).get('data') or {}
+        if data.get('applied') or data.get('failed'):
+            print(f"[increment-apply] {data}")
+    except Exception as e:
+        print(f"[increment-apply] failed, next run retries: {e}")
+
+
 # --------------- CPL Expiry (00:00: days whose validity_date was yesterday leave the leave balance) ---------------
 async def cpl_expiry():
     await publish_message(
@@ -216,7 +233,7 @@ async def publish_registry():
             'timezone': str(job.trigger.timezone),
             'next_run_time': job.next_run_time.isoformat() if job.next_run_time else None,
         }
-        for job in scheduler.get_jobs() if job.id != 'crossWatch_job'
+        for job in scheduler.get_jobs() if job.id not in ('crossWatch_job', 'incrementApply_job')  # these two never report to hr-bg
     ]
     try:
         await publish_message('schedulerRegistry_trigger_queue', {'jobs': jobs})
@@ -228,6 +245,7 @@ HR_BG_HEALTH_URL = os.getenv('HR_BG_HEALTH_URL', 'http://hr-bg-service/api/jobs/
 # Same Slack-compatible webhook as hr-bg's job alerts (app/Support/Alert.php); unset = log only
 JOB_ALERT_WEBHOOK_URL = os.getenv('JOB_ALERT_WEBHOOK_URL', '')
 WATCHDOG_STALE_S = 180
+INCREMENT_APPLY_URL = os.getenv('INCREMENT_APPLY_URL', 'http://hr-admin-backend/api/increment-promotion-records/apply-due')
 REMIND_EVERY_S = 3600
 cross_watch_failures = 0
 cross_watch_alerting = False
@@ -361,6 +379,15 @@ async def lifespan(app: FastAPI):
         **parse_cron_config('CRON_EMPLOYEE_TRANSFER_APPLY', 'hour=0,minute=0,second=0'),
         misfire_grace_time=30,
         id='employeeTransferApply_job',
+        max_instances=1
+    )
+
+    scheduler.add_job(
+        increment_apply,
+        'cron',
+        **parse_cron_config('CRON_INCREMENT_APPLY', 'minute=10'),
+        misfire_grace_time=30,
+        id='incrementApply_job',
         max_instances=1
     )
 
