@@ -152,6 +152,15 @@ async def cpl_expiry():
         },
     )
 
+# --------------- Year Setup Check (daily: active employees without this year's leave, weekends or holidays) ---------------
+async def year_setup_check():
+    await publish_message(
+        "yearSetupCheck_trigger_queue",
+        {
+            "date": datetime.now().strftime("%Y-%m-%d"),
+        },
+    )
+
 # --------------- Absent Bridge Merge ---------------
 async def absent_bridge_merge():
     # Runs daily. Process the month of yesterday (last fully processed day);
@@ -397,6 +406,16 @@ async def lifespan(app: FastAPI):
         **parse_cron_config('CRON_CPL_EXPIRY', 'hour=0,minute=0,second=0'),
         misfire_grace_time=30,
         id='cplExpiry_job',
+        max_instances=1
+    )
+
+    # after the midnight jobs (year closing, holidays), so 1 January is checked the same night
+    scheduler.add_job(
+        year_setup_check,
+        'cron',
+        **parse_cron_config('CRON_YEAR_SETUP_CHECK', 'hour=1,minute=0,second=0'),
+        misfire_grace_time=30,
+        id='yearSetupCheck_job',
         max_instances=1
     )
 
