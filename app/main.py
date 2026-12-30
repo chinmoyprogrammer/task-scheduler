@@ -127,8 +127,8 @@ async def employee_transfer_apply():
     )
 
 # --------------- Increments whose effective month has come (hr-admin writes the salary; safe to repeat) ---------------
-def _post_increment_apply() -> dict:
-    req = urllib.request.Request(INCREMENT_APPLY_URL, data=b'{}', method='POST',
+def _post_hr_admin(url: str) -> dict:
+    req = urllib.request.Request(url, data=b'{}', method='POST',
                                  headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Caller': 'task-scheduler'})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read())
@@ -136,11 +136,21 @@ def _post_increment_apply() -> dict:
 
 async def increment_apply():
     try:
-        data = (await asyncio.to_thread(_post_increment_apply)).get('data') or {}
+        data = (await asyncio.to_thread(_post_hr_admin, INCREMENT_APPLY_URL)).get('data') or {}
         if data.get('applied') or data.get('failed'):
             print(f"[increment-apply] {data}")
     except Exception as e:
         print(f"[increment-apply] failed, next run retries: {e}")
+
+
+# --------------- Approved rejoins whose date has come: the employee is active again (hr-admin does it; safe to repeat) ---------------
+async def rejoin_activate():
+    try:
+        data = (await asyncio.to_thread(_post_hr_admin, REJOIN_ACTIVATE_URL)).get('data') or {}
+        if data.get('activated') or data.get('failed'):
+            print(f"[rejoin-activate] {data}")
+    except Exception as e:
+        print(f"[rejoin-activate] failed, next run retries: {e}")
 
 
 # --------------- CPL Expiry (00:00: days whose validity_date was yesterday leave the leave balance) ---------------
@@ -242,7 +252,7 @@ async def publish_registry():
             'timezone': str(job.trigger.timezone),
             'next_run_time': job.next_run_time.isoformat() if job.next_run_time else None,
         }
-        for job in scheduler.get_jobs() if job.id not in ('crossWatch_job', 'incrementApply_job')  # these two never report to hr-bg
+        for job in scheduler.get_jobs() if job.id not in ('crossWatch_job', 'incrementApply_job', 'rejoinActivate_job')  # these never report to hr-bg
     ]
     try:
         await publish_message('schedulerRegistry_trigger_queue', {'jobs': jobs})
@@ -255,6 +265,7 @@ HR_BG_HEALTH_URL = os.getenv('HR_BG_HEALTH_URL', 'http://hr-bg-service/api/jobs/
 JOB_ALERT_WEBHOOK_URL = os.getenv('JOB_ALERT_WEBHOOK_URL', '')
 WATCHDOG_STALE_S = 180
 INCREMENT_APPLY_URL = os.getenv('INCREMENT_APPLY_URL', 'http://hr-admin-backend/api/increment-promotion-records/apply-due')
+REJOIN_ACTIVATE_URL = os.getenv('REJOIN_ACTIVATE_URL', 'http://hr-admin-backend/api/offboarding/rejoin/activate-due')
 REMIND_EVERY_S = 3600
 cross_watch_failures = 0
 cross_watch_alerting = False
@@ -397,6 +408,16 @@ async def lifespan(app: FastAPI):
         **parse_cron_config('CRON_INCREMENT_APPLY', 'minute=10'),
         misfire_grace_time=30,
         id='incrementApply_job',
+        max_instances=1
+    )
+
+    # hourly; the first run of a day is before the shifts start, so a rejoin date gets its attendance and login
+    scheduler.add_job(
+        rejoin_activate,
+        'cron',
+        **parse_cron_config('CRON_REJOIN_ACTIVATE', 'minute=5'),
+        misfire_grace_time=30,
+        id='rejoinActivate_job',
         max_instances=1
     )
 
